@@ -48,4 +48,6 @@ library_builder.html
 
 # Local Netlify folder
 .netlify
+netlify/data/pg_catalog.csv.gz
+netlify/data/pg_catalog.csv.gz.*.tmp
 docs/app/

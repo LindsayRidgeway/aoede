@@ -1,8 +1,11 @@
 const { promisify } = require('node:util');
 const { gunzip } = require('node:zlib');
+const { readFile } = require('node:fs/promises');
+const { join } = require('node:path');
 const { GUTENBERG_MIRROR } = require('../../gutenbergUrls');
 
 const CATALOG_URL = `${GUTENBERG_MIRROR}/cache/epub/feeds/pg_catalog.csv.gz`;
+const CATALOG_PATH = join(__dirname, '..', 'data', 'pg_catalog.csv.gz');
 const CATALOG_COLUMNS = 'Text#,Type,Issued,Title,Language,Authors,Subjects,LoCC,Bookshelves';
 const CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
 const CATALOG_RETRY_MS = 5 * 60 * 1000;
@@ -35,14 +38,16 @@ function* readRows(csv) {
   }
 }
 
-async function loadCatalog() {
+async function downloadCatalogArchive(timeout) {
   const response = await fetch(CATALOG_URL, {
     redirect: 'error',
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(timeout),
   });
   if (!response.ok) throw new Error(`Gutenberg catalog mirror returned HTTP ${response.status}`);
+  return Buffer.from(await response.arrayBuffer());
+}
 
-  const gzip = Buffer.from(await response.arrayBuffer());
+async function parseCatalog(gzip) {
   const rows = readRows((await unzip(gzip)).toString('utf8'));
   if (rows.next().value?.join(',') !== CATALOG_COLUMNS) {
     throw new Error('Unexpected Project Gutenberg catalog columns');
@@ -63,13 +68,25 @@ async function loadCatalog() {
   return books;
 }
 
+async function loadCatalog() {
+  let snapshot;
+  try {
+    snapshot = await readFile(CATALOG_PATH);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+
+  const archive = snapshot ?? await downloadCatalogArchive(20_000);
+  return { books: await parseCatalog(archive), packaged: Boolean(snapshot) };
+}
+
 async function getCatalog() {
   if (catalog && Date.now() < expiresAt) return catalog;
 
   pendingCatalog ??= loadCatalog()
-    .then((books) => {
+    .then(({ books, packaged }) => {
       catalog = books;
-      expiresAt = Date.now() + CATALOG_TTL_MS;
+      expiresAt = packaged ? Infinity : Date.now() + CATALOG_TTL_MS;
       return catalog;
     })
     .catch((error) => {
@@ -106,4 +123,4 @@ async function searchGutenbergBooks(query) {
     .map(({ book: { bookId, title, author, language } }) => ({ bookId, title, author, language }));
 }
 
-module.exports = { searchGutenbergBooks };
+module.exports = { CATALOG_PATH, downloadCatalogArchive, parseCatalog, searchGutenbergBooks };

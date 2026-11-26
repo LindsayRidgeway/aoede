@@ -36,6 +36,7 @@ Backend:
 - `netlify/functions/simplifiers/` contains the reading-level prompt templates
 
 Deployment:
+- Netlify downloads and validates the Project Gutenberg catalog before building the web app
 - Netlify builds the web app with `expo export -p web --output-dir docs/app --clear`
 - Netlify publishes `docs/app`
 - Netlify also deploys the function in `netlify/functions`
@@ -137,12 +138,12 @@ Netlify is configured by `netlify.toml`:
 
 ```toml
 [build]
-  command = "expo export -p web --output-dir docs/app --clear"
+  command = "node util/prepare_gutenberg_catalog.js && expo export -p web --output-dir docs/app --clear"
   publish = "docs/app"
   functions = "netlify/functions"
 ```
 
-The function bundler is `esbuild`, and the simplifier prompt files are explicitly included for the `aoedeapi` function.
+The function bundler is `esbuild`. It includes the simplifier prompts and the downloaded Gutenberg catalog in the `aoedeapi` function. Each build refreshes the catalog from the Project Gutenberg mirror. To prepare the same snapshot for local development, run `node util/prepare_gutenberg_catalog.js` from the repository root. Without a snapshot, the local function downloads the catalog on its first search.
 
 ## Deploying to Production
 
