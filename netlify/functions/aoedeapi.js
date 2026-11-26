@@ -7,12 +7,19 @@ const getSimplificationPrompt15 = require('./simplifiers/simplify15.js').default
 const getSimplificationPrompt18 = require('./simplifiers/simplify18.js').default;
 
 const fetch = require('node-fetch');
+const { searchGutenbergBooks } = require('../lib/gutenbergCatalog');
+const { GUTENBERG_HOSTS, getGutenbergFileUrl } = require('../../gutenbergUrls');
 const OPENAI_MODEL = 'gpt-4o';
-const ALLOWED_REMOTE_FETCH_HOSTS = new Set([
-  'www.gutenberg.org',
-  'gutenberg.org',
-  'gutenberg.net.au'
-]);
+
+const bookResponse = (statusCode, data) => ({
+  statusCode,
+  headers: {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Content-Type': 'application/json; charset=utf-8',
+  },
+  body: JSON.stringify(data),
+});
 
 const getCharsetFromText = (text) => {
   if (!text) return null;
@@ -64,7 +71,7 @@ const getPromptForLevel = (readingLevel) => {
 };
 
 exports.handler = async (event, context) => {
-  const { mode, text, sourceLang, targetLang, bookLang, studyLang, userLang, readingLevel, speakingRate, voiceName, languageCode } = JSON.parse(event.body || '{}');
+  const { mode, text, sourceLang, targetLang, bookLang, studyLang, userLang, readingLevel, speakingRate, voiceName, languageCode, url, query } = JSON.parse(event.body || '{}');
 
   const openaiKey = process.env.OPENAI_API_KEY;
   const googleKey = process.env.GOOGLE_API_KEY;
@@ -188,49 +195,44 @@ exports.handler = async (event, context) => {
         };
       }
 
+      case 'searchGutenberg': {
+        try {
+          return bookResponse(200, { result: await searchGutenbergBooks(query) });
+        } catch (error) {
+          console.error('Gutenberg catalog search failed:', error);
+          return bookResponse(503, { error: 'The Project Gutenberg catalog is temporarily unavailable. Please try again later.' });
+        }
+      }
+
       case 'fetchRemoteText': {
-        const { url } = JSON.parse(event.body || '{}');
-        const parsedUrl = new URL(url);
-
-        if (!ALLOWED_REMOTE_FETCH_HOSTS.has(parsedUrl.hostname)) {
-          return {
-            statusCode: 400,
-            headers: {
-              "Access-Control-Allow-Origin": "*",
-              "Access-Control-Allow-Headers": "Content-Type",
-            },
-            body: JSON.stringify({ error: 'Remote fetch host is not allowed' }),
-          };
+        let source;
+        try {
+          source = new URL(url);
+        } catch {
+          return bookResponse(400, { error: 'Invalid Gutenberg book URL' });
+        }
+        if (!GUTENBERG_HOSTS.has(source.hostname)) {
+          return bookResponse(400, { error: 'Remote fetch host is not allowed' });
+        }
+        const fileUrl = getGutenbergFileUrl(source);
+        if (!fileUrl) {
+          return bookResponse(400, { error: 'This URL is not a supported Gutenberg book file' });
         }
 
-        const res = await fetch(url, {
-          method: 'GET',
-          headers: {
-            'Accept': 'text/html,application/xhtml+xml,application/xml',
-            'Accept-Language': 'en-US,en;q=0.9'
-          },
-        });
+        try {
+          const res = await fetch(fileUrl, { redirect: 'error', timeout: 12000 });
+          if (res.status === 404) {
+            return bookResponse(404, { error: 'This book file is unavailable from Project Gutenberg.' });
+          }
+          if (!res.ok) {
+            throw new Error(`Book source returned HTTP ${res.status}`);
+          }
 
-        if (!res.ok) {
-          return {
-            statusCode: res.status,
-            headers: {
-              "Access-Control-Allow-Origin": "*",
-              "Access-Control-Allow-Headers": "Content-Type",
-            },
-            body: JSON.stringify({ error: `HTTP error ${res.status}: ${res.statusText}` }),
-          };
+          return bookResponse(200, { result: await decodeResponseText(res) });
+        } catch (error) {
+          console.error('Gutenberg book fetch failed:', error);
+          return bookResponse(503, { error: 'The Project Gutenberg book source is temporarily unavailable. Please try again later.' });
         }
-
-        const remoteText = await decodeResponseText(res);
-        return {
-          statusCode: 200,
-          headers: {
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Headers": "Content-Type",
-          },
-          body: JSON.stringify({ result: remoteText }),
-        };
       }
 
       case 'tts': {

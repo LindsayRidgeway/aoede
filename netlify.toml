@@ -1,5 +1,5 @@
 [build]
-  command = "expo export -p web --output-dir docs/app"
+  command = "expo export -p web --output-dir docs/app --clear"
   publish = "docs/app"
   functions = "netlify/functions"
   

@@ -17,7 +17,8 @@ Aoede then:
 
 Aoede is now maintained as a `web app only`. The current architecture is:
 - Expo / React Native Web for the frontend
-- a Netlify Function for translation, simplification, language-list, and TTS API calls
+- a Netlify Function for book downloads, library search, translation, simplification, language-list, and TTS API calls
+- the Project Gutenberg mirror for book files and its machine-readable catalog for library search
 - OpenAI for sentence simplification and reader-facing translation
 - Google Cloud Translation and Text-to-Speech for fast translation, language metadata, and audio
 
@@ -35,7 +36,7 @@ Backend:
 - `netlify/functions/simplifiers/` contains the reading-level prompt templates
 
 Deployment:
-- Netlify builds the web app with `expo export -p web --output-dir docs/app`
+- Netlify builds the web app with `expo export -p web --output-dir docs/app --clear`
 - Netlify publishes `docs/app`
 - Netlify also deploys the function in `netlify/functions`
 
@@ -96,31 +97,17 @@ npx expo start --web
 
 This starts the Expo web app locally.
 
-Important:
-- the frontend currently calls a hardcoded Netlify function URL in `apiServices.js`
-- that means the local web app will still talk to the deployed backend unless you change that constant
-
-Current setting:
-
-```js
-const NETLIFY_ENDPOINT = "https://aoede-site.netlify.app/.netlify/functions/aoedeapi";
-```
+The frontend uses the deployed Aoede backend by default. Set `EXPO_PUBLIC_AOEDE_API_URL` to use another backend.
 
 ### 2. Full local stack
 
 To run both the frontend and the Netlify function locally:
 
 ```bash
-netlify dev
+EXPO_PUBLIC_AOEDE_API_URL=http://localhost:8888/.netlify/functions/aoedeapi netlify dev
 ```
 
-With the current code, if you want the frontend to call the local function instead of production, temporarily change the endpoint in `apiServices.js` to:
-
-```js
-const NETLIFY_ENDPOINT = "http://localhost:8888/.netlify/functions/aoedeapi";
-```
-
-After local testing, change it back before committing unless you intentionally want to alter the deployed architecture.
+The book download and search endpoints work without API keys. Language selection, translation, simplification, and audio use the API keys in your environment.
 
 ## Recreating Aoede on Your Own Machine
 
@@ -134,7 +121,7 @@ If you want your own independently working copy of Aoede, the minimum path is:
 6. Add the same environment variables to the Netlify site:
    - `OPENAI_API_KEY`
    - `GOOGLE_API_KEY`
-7. Update `NETLIFY_ENDPOINT` in `apiServices.js` to point to your own deployed function URL.
+7. Set `EXPO_PUBLIC_AOEDE_API_URL` on Netlify to point to your own deployed function URL.
 8. Run locally with `netlify dev`.
 9. Deploy with `netlify deploy --prod`.
 
@@ -150,7 +137,7 @@ Netlify is configured by `netlify.toml`:
 
 ```toml
 [build]
-  command = "expo export -p web --output-dir docs/app"
+  command = "expo export -p web --output-dir docs/app --clear"
   publish = "docs/app"
   functions = "netlify/functions"
 ```

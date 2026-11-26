@@ -8,9 +8,10 @@ import {
 import { styles } from './styles';
 import { getUserLibrary, removeBookFromLibrary, addBookToLibrary } from './userLibrary';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { apiFetchRemoteText, apiTranslateSentenceFast } from './apiServices';
+import { apiSearchGutenberg, apiTranslateSentenceFast } from './apiServices';
 import { fetchUrl } from './fetchUtils';
 import { findBestAnchor } from './anchorUtils';
+import { getGutenbergFileUrl } from './gutenbergUrls';
 import Constants from 'expo-constants';
 import gamepadManager from './gamepadSupport';
 import GamepadIndicator from './gamepadIndicator';
@@ -337,13 +338,7 @@ export function LibraryUI({
     try {
       setLoading(true);
       
-      // Format title to include the author
-      const titleParts = book.title.split(' by ');
-      let originalTitle = titleParts[0];
-      let author = titleParts.length > 1 ? titleParts[1] : book.author;
-      
-      // Create a properly formatted title with "by [author]"
-      const formattedTitle = `${originalTitle} by ${author}`;
+      const { title: formattedTitle, author } = book;
       
       // Generate a consistent ID
       const bookId = book.bookId || `custom_${Date.now()}`;
@@ -365,7 +360,7 @@ export function LibraryUI({
       
       if (success) {
         // Save the translation to persistent storage if different from original
-        if (translatedTitle !== formattedTitle) {
+        if (translatedTitle && translatedTitle !== formattedTitle) {
           await saveTranslatedTitle(bookId, translatedTitle);
         }
         
@@ -405,232 +400,38 @@ export function LibraryUI({
   
   // ---- Search Functionality ----
   
-  // Extract booklinks from search page using string methods
-  const extractBookLinksFromHtml = (html) => {
-    const bookLinks = [];
-    
-    // Look for book entries manually with simple string searches
-    let currentIndex = 0;
-    while (true) {
-      // Find the next book entry
-      const bookEntryStart = html.indexOf('<li class="booklink">', currentIndex);
-      if (bookEntryStart === -1) {
-        break; // No more book entries
-      }
-      
-      // Find the end of the book entry
-      const bookEntryEnd = html.indexOf('</li>', bookEntryStart);
-      if (bookEntryEnd === -1) {
-        break; // Malformed HTML
-      }
-      
-      // Extract the book entry HTML
-      const bookEntryHtml = html.substring(bookEntryStart, bookEntryEnd + 5);
-      
-      // Find href link
-      const hrefStart = bookEntryHtml.indexOf('href="');
-      if (hrefStart !== -1) {
-        const hrefValueStart = hrefStart + 6; // length of 'href="'
-        const hrefValueEnd = bookEntryHtml.indexOf('"', hrefValueStart);
-        if (hrefValueEnd !== -1) {
-          const bookPath = bookEntryHtml.substring(hrefValueStart, hrefValueEnd);
-          
-          // Skip .txt files
-          if (bookPath.toLowerCase().endsWith('.txt')) {
-            currentIndex = bookEntryEnd + 5;
-            continue;
-          }
-          
-          // Find title
-          let title = 'Unknown';
-          const titleStart = bookEntryHtml.indexOf('<span class="title">');
-          if (titleStart !== -1) {
-            const titleValueStart = titleStart + 20; // length of '<span class="title">'
-            const titleValueEnd = bookEntryHtml.indexOf('</span>', titleValueStart);
-            if (titleValueEnd !== -1) {
-              title = bookEntryHtml.substring(titleValueStart, titleValueEnd).trim();
-            }
-          }
-          
-          // Find author (subtitle)
-          let author = 'Unknown';
-          const authorStart = bookEntryHtml.indexOf('<span class="subtitle">');
-          if (authorStart !== -1) {
-            const authorValueStart = authorStart + 23; // length of '<span class="subtitle">'
-            const authorValueEnd = bookEntryHtml.indexOf('</span>', authorValueStart);
-            if (authorValueEnd !== -1) {
-              author = bookEntryHtml.substring(authorValueStart, authorValueEnd).trim();
-            }
-          }
-          
-          bookLinks.push({
-            bookPath,
-            title,
-            author
-          });
-        }
-      }
-      
-      // Move to the next entry
-      currentIndex = bookEntryEnd + 5;
-    }
-    
-    return bookLinks;
-  };
-  
-  // Process a single book
-  const processBook = async (bookPath, title, author, subject) => {
-    if (abortControllerRef.current?.signal.aborted) {
-      return { success: false };
-    }
-    
-    // Skip .txt files as they can't have anchors
-    if (bookPath.toLowerCase().endsWith('.txt')) {
-      return { success: false };
-    }
-    
-    const bookUrl = `https://www.gutenberg.org${bookPath}`;
-    addDebugMessage(`Processing book: ${title}`);
-      
+  const processBook = async ({ bookId, title, author, language }, signal) => {
+    const existingUrl = books.find((book) => book.id === bookId)?.url;
+    let url = existingUrl || `https://www.gutenberg.org/files/${bookId}/${bookId}-h/${bookId}-h.htm`;
+
     try {
-      // Use simple fetch for the hub page
-      let hubText;
+      let html;
       try {
-        hubText = await fetchUrl(bookUrl);
-      } catch (hubError) {
-        addDebugMessage(`Failed to fetch book hub page: ${hubError.message}`);
-        return { success: false };
+        html = await fetchUrl(url, signal);
+      } catch (error) {
+        if (existingUrl || error.status !== 404) throw error;
+        url = `https://www.gutenberg.org/cache/epub/${bookId}/pg${bookId}-images.html`;
+        html = await fetchUrl(url, signal);
       }
-      
-      // Extract book language and other metadata using string methods
-      let bookLanguage = 'en';
-      
-      // Find the bibrec table
-      const bibrecStart = hubText.indexOf('<table class="bibrec">');
-      if (bibrecStart !== -1) {
-        const bibrecEnd = hubText.indexOf('</table>', bibrecStart);
-        if (bibrecEnd !== -1) {
-          const bibrecTable = hubText.substring(bibrecStart, bibrecEnd);
-          
-          // Look for language information
-          const langRowStart = bibrecTable.indexOf('Language</th>');
-          if (langRowStart !== -1) {
-            const langValueStart = bibrecTable.indexOf('<td>', langRowStart);
-            if (langValueStart !== -1) {
-              const langValueEnd = bibrecTable.indexOf('</td>', langValueStart);
-              if (langValueEnd !== -1) {
-                const langValue = bibrecTable.substring(langValueStart + 4, langValueEnd).trim();
-                // Extract first language if multiple are listed
-                const firstLang = langValue.split(',')[0].trim().toLowerCase();
-                
-                // Map common language names to codes
-                if (firstLang.includes('english')) bookLanguage = 'en';
-                else if (firstLang.includes('french')) bookLanguage = 'fr';
-                else if (firstLang.includes('german')) bookLanguage = 'de';
-                else if (firstLang.includes('spanish')) bookLanguage = 'es';
-                else if (firstLang.includes('italian')) bookLanguage = 'it';
-                else if (firstLang.includes('russian')) bookLanguage = 'ru';
-                else if (firstLang.includes('chinese')) bookLanguage = 'zh';
-                else if (firstLang.includes('japanese')) bookLanguage = 'ja';
-              }
-            }
-          }
+
+      if (!existingUrl) {
+        const anchor = findBestAnchor(html);
+        if (!anchor) {
+          addDebugMessage(`No suitable anchor found for ${title}`);
+          return null;
         }
+        url += `#${anchor}`;
       }
-      
-      // Get HTML version URL by extracting the book ID
-      let bookId = '';
-      
-      // Try to extract book ID from the path using regex
-      const idMatch = bookPath.match(/\/ebooks\/(\d+)/);
-      if (idMatch && idMatch[1]) {
-        bookId = idMatch[1];
-      } else {
-        // Alternative: extract from URL
-        const pathParts = bookPath.split('/');
-        for (const part of pathParts) {
-          if (/^\d+$/.test(part)) {
-            bookId = part;
-            break;
-          }
-        }
-      }
-      
-      if (!bookId) {
-        addDebugMessage('Could not extract book ID');
-        return { success: false };
-      }
-      
-      addDebugMessage(`Found book ID: ${bookId}`);
-      
-      const htmlUrl = `https://www.gutenberg.org/files/${bookId}/${bookId}-h/${bookId}-h.htm`;
-      
-      // Try to fetch the HTML file
-      let htmlContent;
-      try {
-        htmlContent = await fetchUrl(htmlUrl);
-      } catch (htmlErr) {
-        addDebugMessage(`Failed to fetch HTML file: ${htmlErr.message}`);
-        return { success: false };
-      }
-      
-      // Find an appropriate anchor using string manipulation
-      const anchor = findBestAnchor(htmlContent);
-      
-      if (!anchor) {
-        addDebugMessage('No suitable anchor found');
-        return { success: false };
-      }
-      
-      addDebugMessage(`Found anchor: ${anchor}`);
-      
-      // Format title with author: "Title by Author"
-      const formattedTitle = `${title} by ${author}`;
-      const fullUrl = `${htmlUrl}#${anchor}`;
-      
-      // Return book info
-      return {
-        success: true,
-        bookInfo: {
-          title: formattedTitle,
-          author,
-          bookId,
-          url: fullUrl,
-          language: bookLanguage
-        }
-      };
+
+      return { title: `${title} by ${author}`, author, bookId, url, language };
     } catch (error) {
-      addDebugMessage(`Error processing book: ${error.message}`);
-      return { success: false };
+      if (signal.aborted) return null;
+      if (error.status !== 404) throw error;
+      addDebugMessage(`Could not open ${title}: ${error.message}`);
+      return null;
     }
   };
-  
-  // Get search results
-  const getSearchResults = async (query) => {
-    const searchUrl = `https://www.gutenberg.org/ebooks/search/?query=${encodeURIComponent(query)}`;
-    
-    try {
-      addDebugMessage('Starting search...');
-      
-      // Fetch search results
-      const html = await apiFetchRemoteText(searchUrl);
-      
-      // Extract book links
-      const bookLinks = extractBookLinksFromHtml(html);
-      
-      if (bookLinks.length === 0) {
-        addDebugMessage('No books found in search results');
-        return [];
-      }
-      
-      // Just return the links without processing for now
-      return bookLinks;
-    } catch (error) {
-      addDebugMessage(`Search error: ${error.message}`);
-      throw error;
-    }
-  };
-  
+
   // Stop search
   const stopSearch = () => {
     if (isSearching && abortControllerRef.current) {
@@ -662,45 +463,28 @@ export function LibraryUI({
     clearDebugMessages();
     setIsSearching(true);
     
-    // Setup abort controller
-    abortControllerRef.current = new AbortController();
-    
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
-      // Get search results
-      const bookLinks = await getSearchResults(searchQuery);
-      
-      // Process all books instead of a limited number
+      addDebugMessage('Starting search...');
+      const matches = await apiSearchGutenberg(searchQuery, controller.signal);
+      if (controller.signal.aborted) return;
       let processedCount = 0;
-      
-      // Process each book, no arbitrary limit
-      for (let i = 0; i < bookLinks.length; i++) {
-        // Check if search was stopped
-        if (abortControllerRef.current.signal.aborted) {
-          throw new Error('Search stopped');
-        }
-        
-        const link = bookLinks[i];
-        addDebugMessage(`Processing book ${i+1}/${bookLinks.length}: ${link.title}`);
-        
-        // Skip .txt URLs
-        if (link.bookPath.toLowerCase().endsWith('.txt')) {
-          continue;
-        }
-        
-        // Process book
-        const result = await processBook(link.bookPath, link.title, link.author, searchQuery);
-        
-        // Add to results if successful
-        if (result.success) {
-          setSearchResults(prev => [...prev, result.bookInfo]);
+      for (const match of matches) {
+        if (controller.signal.aborted) return;
+
+        const bookInfo = await processBook(match, controller.signal);
+        if (controller.signal.aborted) return;
+
+        if (bookInfo) {
+          setSearchResults((previous) => [...previous, bookInfo]);
           processedCount++;
         }
-        
       }
-      
       addDebugMessage(`Search completed: ${processedCount} books processed successfully`);
     } catch (err) {
-      if (err.message !== 'Search stopped') {
+      if (!controller.signal.aborted) {
         addDebugMessage(`Error: ${err.message}`);
         const errorMessage = `${uiText.searchError || "Search error"}: ${err.message}`;
         if (Platform.OS === 'web') {
@@ -710,10 +494,10 @@ export function LibraryUI({
         }
       }
     } finally {
-      setIsSearching(false);
+      if (abortControllerRef.current === controller) setIsSearching(false);
     }
   };
-  
+
   // Handle closing the library modal with improved approach
   const handleClose = () => {
     // Store current value before resetting
@@ -729,8 +513,11 @@ export function LibraryUI({
   };
   
   // Handle opening URL
-  const handleOpenURL = (url) => {
-    Linking.openURL(url).catch(err => {
+  const handleOpenURL = async (url) => {
+    try {
+      const mirrorUrl = getGutenbergFileUrl(new URL(url));
+      await Linking.openURL(mirrorUrl || url);
+    } catch (err) {
       console.error('Error opening URL:', err);
       const message = uiText.cannotOpenURL || "Cannot open URL";
       if (Platform.OS === 'web') {
@@ -738,7 +525,7 @@ export function LibraryUI({
       } else {
         Alert.alert(uiText.error || "Error", message);
       }
-    });
+    }
   };
 
   // Render a library book item

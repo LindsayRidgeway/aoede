@@ -304,7 +304,10 @@ export default function App() {
       const success = await readingManager.loadBook(language, bookId);
       
       if (!success) {
-        throw new Error("Failed to load book");
+        const message = BookReader.simpleArray[0] || "Failed to load book";
+        setStudyLangSentence(message);
+        setNativeLangSentence(message);
+        return false;
       }
       
       if (BookReader.bookSentences) {
