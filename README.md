@@ -138,14 +138,14 @@ Netlify is configured by `netlify.toml`:
 
 ```toml
 [build]
-  command = "node util/prepare_gutenberg_catalog.js && expo export -p web --output-dir docs/app --clear && cp netlify/data/catalog-health.json docs/app/catalog-health.json"
+  command = "node util/prepare_gutenberg_catalog.js && expo export -p web --output-dir docs/app --clear"
   publish = "docs/app"
   functions = "netlify/functions"
 ```
 
 The function bundler is `esbuild`. It includes the simplifier prompts and the downloaded Gutenberg catalog in the `aoedeapi` function. Each build refreshes the catalog from the Project Gutenberg mirror. To prepare the same snapshot for local development, run `node util/prepare_gutenberg_catalog.js` from the repository root. Without a snapshot, the local function downloads the catalog on its first search.
 
-The production `refresh-gutenberg-catalog` function starts a build each Monday using a Netlify build hook for `main`. Set `GUTENBERG_CATALOG_BUILD_HOOK` to that hook URL as a Netlify production secret. The machine-readable `/catalog-health.json` records when the published build validated its copy of the catalog. A refresh that fails during the build leaves the previous catalog live.
+The production `refresh-gutenberg-catalog` function queues a catalog refresh each Monday. The background function validates the download and stores it in Netlify Blobs. Set `GUTENBERG_CATALOG_REFRESH_TOKEN` to a random secret for the production Functions scope so the scheduler can authenticate to the background function. On a failed refresh, search keeps using the last successful catalog. `/catalog-health.json` gives the validation time of the catalog for monitoring.
 
 ## Deploying to Production
 

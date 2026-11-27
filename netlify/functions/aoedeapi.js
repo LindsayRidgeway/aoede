@@ -7,6 +7,7 @@ const getSimplificationPrompt15 = require('./simplifiers/simplify15.js').default
 const getSimplificationPrompt18 = require('./simplifiers/simplify18.js').default;
 
 const fetch = require('node-fetch');
+const { connectLambda } = require('@netlify/blobs');
 const { searchGutenbergBooks } = require('../lib/gutenbergCatalog');
 const { GUTENBERG_HOSTS, getGutenbergFileUrl } = require('../../gutenbergUrls');
 const OPENAI_MODEL = 'gpt-4o';
@@ -197,6 +198,7 @@ exports.handler = async (event, context) => {
 
       case 'searchGutenberg': {
         try {
+          if (event.blobs) connectLambda(event);
           return bookResponse(200, { result: await searchGutenbergBooks(query) });
         } catch (error) {
           console.error('Gutenberg catalog search failed:', error);
