@@ -1,5 +1,5 @@
 [build]
-  command = "node util/prepare_gutenberg_catalog.js && expo export -p web --output-dir docs/app --clear"
+  command = "node util/prepare_gutenberg_catalog.js && expo export -p web --output-dir docs/app --clear && cp netlify/data/catalog-health.json docs/app/catalog-health.json"
   publish = "docs/app"
   functions = "netlify/functions"
   
