@@ -1,5 +1,5 @@
 const { promisify } = require('node:util');
-const { gunzip } = require('node:zlib');
+const { gunzip, gzipSync } = require('node:zlib');
 const { readFile } = require('node:fs/promises');
 const { join } = require('node:path');
 const { getStore } = require('@netlify/blobs');
@@ -174,7 +174,11 @@ async function refreshStoredCatalog() {
   const archive = await downloadCatalogArchive(110_000);
   const books = await parseCatalog(archive);
   const metadata = { validatedAt: new Date().toISOString(), bookCount: books.length };
-  await catalogStore(20_000).set(CATALOG_KEY, new Blob([archive]), { metadata });
+  // Change the ETag even when Gutenberg sends the same bytes so edge readers see the new metadata.
+  // An empty gzip member with a validation time leaves the uncompressed CSV unchanged.
+  const marker = gzipSync('');
+  marker.writeUInt32LE(Math.floor(Date.parse(metadata.validatedAt) / 1000), 4);
+  await catalogStore(20_000).set(CATALOG_KEY, new Blob([archive, marker]), { metadata });
   return metadata;
 }
 
