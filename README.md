@@ -32,14 +32,14 @@ Frontend:
 - `bookPipe*.js` fetches and prepares source text
 
 Backend:
-- `netlify/functions/aoedeapi.js` is the only serverless endpoint
+- `netlify/functions/aoedeapi.js` handles requests from the reader and library
 - `netlify/functions/simplifiers/` contains the reading-level prompt templates
 
 Deployment:
 - Netlify downloads and validates the Project Gutenberg catalog before building the web app
 - Netlify builds the web app with `expo export -p web --output-dir docs/app --clear`
 - Netlify publishes `docs/app`
-- Netlify also deploys the function in `netlify/functions`
+- Netlify also deploys the functions in `netlify/functions`
 
 ## Features
 
@@ -145,7 +145,7 @@ Netlify is configured by `netlify.toml`:
 
 The function bundler is `esbuild`. It includes the simplifier prompts and the downloaded Gutenberg catalog in the `aoedeapi` function. Each build refreshes the catalog from the Project Gutenberg mirror. To prepare the same snapshot for local development, run `node util/prepare_gutenberg_catalog.js` from the repository root. Without a snapshot, the local function downloads the catalog on its first search.
 
-The production `refresh-gutenberg-catalog` function queues a catalog refresh each Monday. The background function validates the download and stores it in Netlify Blobs. Set `GUTENBERG_CATALOG_REFRESH_TOKEN` to a random secret for the production Functions scope so the scheduler can authenticate to the background function. On a failed refresh, search keeps using the last successful catalog. `/catalog-health.json` gives the validation time of the catalog for monitoring.
+The production `refresh-gutenberg-catalog` function queues a catalog refresh each Monday. The background function validates the download and stores it in Netlify Blobs. Set `GUTENBERG_CATALOG_REFRESH_TOKEN` as a random secret in Netlify's production context so the scheduler can authenticate to the background function. On a failed refresh, search keeps using the last successful catalog. `/catalog-health.json` gives the validation time of the catalog for monitoring.
 
 ## Deploying to Production
 
